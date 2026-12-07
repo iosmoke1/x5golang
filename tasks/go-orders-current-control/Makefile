@@ -10,7 +10,7 @@ test:
 	go test ./...
 
 cover:
-	go test ./... -coverprofile=coverage.out
+	go test ./internal/... -coverprofile=coverage.out
 	go tool cover -func=coverage.out
 
 fmt:

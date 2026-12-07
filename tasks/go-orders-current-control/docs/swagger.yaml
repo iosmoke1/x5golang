@@ -1,5 +1,25 @@
 basePath: /
 definitions:
+  auth.TokenResponse:
+    properties:
+      access_token:
+        type: string
+      expires_in:
+        example: 3600
+        type: integer
+      token_type:
+        example: Bearer
+        type: string
+    type: object
+  handler.LoginInput:
+    properties:
+      password:
+        example: local-manager-password
+        type: string
+      username:
+        example: manager
+        type: string
+    type: object
   handler.errorResponse:
     properties:
       code:
@@ -64,10 +84,45 @@ definitions:
     type: object
 info:
   contact: {}
-  description: Backend-сервис заказов с хранением в памяти. Денежные суммы в копейках.
+  description: Backend-сервис заказов с PostgreSQL. Денежные суммы в копейках.
   title: Orders API
   version: "1.0"
 paths:
+  /api/v1/auth/token:
+    post:
+      consumes:
+      - application/json
+      description: Учётные данные задаются через окружение. Токен действует один час.
+        Роли manager и viewer.
+      parameters:
+      - description: Логин и пароль
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.LoginInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/auth.TokenResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+      summary: Получить JWT
+      tags:
+      - auth
   /api/v1/orders:
     get:
       produces:
@@ -79,18 +134,24 @@ paths:
             items:
               $ref: '#/definitions/order.Order'
             type: array
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
             $ref: '#/definitions/handler.errorResponse'
+      security:
+      - BearerAuth: []
       summary: Список заказов в порядке создания
       tags:
       - orders
     post:
       consumes:
       - application/json
-      description: Непустые items; имя не пустое, quantity и price положительные.
-        Цена в копейках, сумма должна помещаться в int64.
+      description: Непустые items, имя не пустое, quantity и price положительные,
+        цена в копейках, сумма должна помещаться в int64
       parameters:
       - description: Позиции заказа
         in: body
@@ -109,10 +170,20 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/handler.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
             $ref: '#/definitions/handler.errorResponse'
+      security:
+      - BearerAuth: []
       summary: Создать заказ
       tags:
       - orders
@@ -136,6 +207,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/handler.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
@@ -144,12 +219,13 @@ paths:
           description: Internal Server Error
           schema:
             $ref: '#/definitions/handler.errorResponse'
+      security:
+      - BearerAuth: []
       summary: Получить заказ
       tags:
       - orders
   /api/v1/orders/{id}/history:
     get:
-      description: Включает начальную запись new. Неудачные переходы историю не меняют.
       parameters:
       - description: Положительный ID
         in: path
@@ -170,6 +246,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/handler.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
@@ -178,6 +258,8 @@ paths:
           description: Internal Server Error
           schema:
             $ref: '#/definitions/handler.errorResponse'
+      security:
+      - BearerAuth: []
       summary: История статусов в хронологическом порядке
       tags:
       - orders
@@ -185,8 +267,8 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Разрешены new -> processing/cancelled и processing -> completed/cancelled.
-        Остальные переходы возвращают 409.
+      description: Разрешены new -> processing/cancelled и processing -> completed/cancelled,
+        остальные переходы возвращают 409
       parameters:
       - description: Положительный ID
         in: path
@@ -211,6 +293,14 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/handler.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
@@ -223,6 +313,8 @@ paths:
           description: Internal Server Error
           schema:
             $ref: '#/definitions/handler.errorResponse'
+      security:
+      - BearerAuth: []
       summary: Изменить статус
       tags:
       - orders
@@ -237,11 +329,13 @@ paths:
             additionalProperties:
               type: string
             type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/handler.errorResponse'
       summary: Проверка доступности
       tags:
       - health
+securityDefinitions:
+  BearerAuth:
+    description: Введите Bearer и JWT через пробел. Получите токен через POST /api/v1/auth/token.
+    in: header
+    name: Authorization
+    type: apiKey
 swagger: "2.0"

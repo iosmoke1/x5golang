@@ -5,19 +5,22 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"sync"
 	"time"
 
 	"example.com/order-service/internal/order"
 )
 
 type OrderService struct {
-	mu         sync.Mutex
 	repository order.Repository
+	validator  order.StatusValidator
 }
 
-func NewOrderService(repository order.Repository) *OrderService {
-	return &OrderService{repository: repository}
+func NewOrderService(repository order.Repository, validators ...order.StatusValidator) *OrderService {
+	var validator order.StatusValidator = order.LocalStatusValidator{}
+	if len(validators) > 0 {
+		validator = validators[0]
+	}
+	return &OrderService{repository: repository, validator: validator}
 }
 
 func (s *OrderService) Create(ctx context.Context, input order.CreateOrderInput) (order.Order, error) {
@@ -68,9 +71,6 @@ func (s *OrderService) List(ctx context.Context) ([]order.Order, error) {
 }
 
 func (s *OrderService) UpdateStatus(ctx context.Context, id int64, status order.Status) (order.Order, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	switch status {
 	case order.StatusNew, order.StatusProcessing, order.StatusCompleted, order.StatusCancelled:
 	default:
@@ -80,11 +80,8 @@ func (s *OrderService) UpdateStatus(ctx context.Context, id int64, status order.
 	if err != nil {
 		return order.Order{}, err
 	}
-	previous := value.Status
-	allowed := previous == order.StatusNew && (status == order.StatusProcessing || status == order.StatusCancelled) ||
-		previous == order.StatusProcessing && (status == order.StatusCompleted || status == order.StatusCancelled)
-	if !allowed {
-		return order.Order{}, order.ErrInvalidStatusTransition
+	if err := s.validator.Validate(ctx, value.Status, status); err != nil {
+		return order.Order{}, err
 	}
 	now := time.Now().UTC()
 	if len(value.History) > 0 && now.Before(value.History[len(value.History)-1].ChangedAt) {

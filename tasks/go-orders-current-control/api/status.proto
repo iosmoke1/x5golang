@@ -1,0 +1,11 @@
+syntax = "proto3";
+package orders.status.v1;
+option go_package = "example.com/order-service/api/statuspb";
+service StatusService {
+  rpc Validate(Transition) returns (Validation);
+}
+message Transition {
+  string from = 1;
+  string to = 2;
+}
+message Validation {}

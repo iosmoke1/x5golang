@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	_ "example.com/order-service/docs"
+	"example.com/order-service/internal/auth"
 	"example.com/order-service/internal/order"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -27,22 +29,26 @@ type OrderService interface {
 type Handler struct {
 	service OrderService
 	logger  *slog.Logger
+	auth    *auth.Service
 }
 
-func NewRouter(service OrderService, logger *slog.Logger) http.Handler {
-	h := &Handler{service: service, logger: logger}
+func NewRouter(service OrderService, logger *slog.Logger, authenticator *auth.Service) http.Handler {
+	h := &Handler{service: service, logger: logger, auth: authenticator}
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID)
+	router.Use(middleware.Timeout(5 * time.Second))
 	router.Use(requestLoggingMiddleware(logger))
 	router.Use(recoveryMiddleware(logger))
 
 	router.Get("/health", h.health)
 	router.Get("/swagger/*", httpSwagger.Handler())
+	router.Post("/api/v1/auth/token", h.login)
 	router.Route("/api/v1/orders", func(r chi.Router) {
-		r.Post("/", h.create)
+		r.Use(h.authenticateMiddleware)
+		r.With(managerMiddleware).Post("/", h.create)
 		r.Get("/", h.list)
 		r.Get("/{id}", h.get)
-		r.Patch("/{id}/status", h.updateStatus)
+		r.With(managerMiddleware).Patch("/{id}/status", h.updateStatus)
 		r.Get("/{id}/history", h.history)
 	})
 
@@ -53,7 +59,6 @@ func NewRouter(service OrderService, logger *slog.Logger) http.Handler {
 // @Tags health
 // @Produce json
 // @Success 200 {object} map[string]string
-// @Failure 500 {object} errorResponse
 // @Router /health [get]
 func (h *Handler) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -68,6 +73,9 @@ func (h *Handler) health(w http.ResponseWriter, _ *http.Request) {
 // @Success 201 {object} order.Order
 // @Failure 400 {object} errorResponse
 // @Failure 500 {object} errorResponse
+// @Security BearerAuth
+// @Failure 401 {object} errorResponse
+// @Failure 403 {object} errorResponse
 // @Router /api/v1/orders [post]
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	var input order.CreateOrderInput
@@ -87,6 +95,8 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 // @Produce json
 // @Success 200 {array} order.Order
 // @Failure 500 {object} errorResponse
+// @Security BearerAuth
+// @Failure 401 {object} errorResponse
 // @Router /api/v1/orders [get]
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	values, err := h.service.List(r.Context())
@@ -105,6 +115,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 // @Failure 400 {object} errorResponse
 // @Failure 404 {object} errorResponse
 // @Failure 500 {object} errorResponse
+// @Security BearerAuth
+// @Failure 401 {object} errorResponse
 // @Router /api/v1/orders/{id} [get]
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseID(w, r)
@@ -131,6 +143,9 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 // @Failure 404 {object} errorResponse
 // @Failure 409 {object} errorResponse
 // @Failure 500 {object} errorResponse
+// @Security BearerAuth
+// @Failure 401 {object} errorResponse
+// @Failure 403 {object} errorResponse
 // @Router /api/v1/orders/{id}/status [patch]
 func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseID(w, r)
@@ -157,6 +172,8 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 // @Failure 400 {object} errorResponse
 // @Failure 404 {object} errorResponse
 // @Failure 500 {object} errorResponse
+// @Security BearerAuth
+// @Failure 401 {object} errorResponse
 // @Router /api/v1/orders/{id}/history [get]
 func (h *Handler) history(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseID(w, r)
